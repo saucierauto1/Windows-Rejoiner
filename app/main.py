@@ -18,6 +18,16 @@ import mouselock
 
 # ------------------------------------------------------------------ login window (child process)
 def login_mode(out_file):
+    # files unzipped from a download are marked "from the internet" and .NET refuses to load
+    # those DLLs ("Failed to resolve Python.Runtime.Loader.Initialize"), so remove the mark
+    if getattr(sys, "frozen", False):
+        for d in ("pythonnet", "clr_loader", "webview"):
+            for root, _, files in os.walk(os.path.join(sys._MEIPASS, d)):
+                for f in files:
+                    try:
+                        os.remove(os.path.join(root, f) + ":Zone.Identifier")
+                    except OSError:
+                        pass
     import webview
 
     w = webview.create_window("Log in to Roblox - roblox.com", "https://www.roblox.com/login",
