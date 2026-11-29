@@ -287,6 +287,50 @@ def app_mode(resume=False):
         d.grab_set()
         return d
 
+    # ---------------- add account from a pasted .ROBLOSECURITY cookie
+    def cookie_dialog():
+        d = popup("Add with cookie", "480x190")
+        lbl(d, "paste the account's .ROBLOSECURITY cookie").pack(anchor="w", padx=10, pady=(8, 0))
+        lbl(d, "only your own accounts: anyone with a cookie can use the account", fg=DIM).pack(anchor="w", padx=10)
+        e = tk.Entry(d, show="*", bg="#FFFFFF", fg="#000000", insertbackground="#000000", relief="solid", bd=1, font=FONT)
+        e.pack(fill="x", padx=10, pady=(6, 0))
+        e.focus_set()
+
+        def add():
+            c = "".join(e.get().split()).strip("\"'")
+            if c.startswith(".ROBLOSECURITY="):
+                c = c[len(".ROBLOSECURITY="):]
+            if not c:
+                messagebox.showerror("NovaHop Rejoin", "paste a cookie first", parent=d)
+                return
+            ok.configure(state="disabled", text="checking...")
+
+            def run():
+                try:
+                    uid, name, display = core.whoami(c)
+                    store.add(uid, name, display, c)
+                    log(f"added {name} ({uid}) with a cookie")
+                    root.after(0, lambda: d.winfo_exists() and d.destroy())
+                    return
+                except core.LoginExpired:
+                    msg = "that cookie doesn't work (expired, logged out, or not copied fully)"
+                except Exception as ex:
+                    msg = f"couldn't check the cookie: {ex}"
+
+                def fail():
+                    if d.winfo_exists():
+                        ok.configure(state="normal", text="Add")
+                        messagebox.showerror("NovaHop Rejoin", msg, parent=d)
+                root.after(0, fail)
+
+            threading.Thread(target=run, daemon=True).start()
+
+        ok = btn(d, "Add", add)
+        ok.pack(anchor="w", padx=10, pady=10)
+        e.bind("<Return>", lambda ev: ok.cget("state") != "disabled" and add())
+
+    bar_btns.append(btn(cv, "Add cookie", cookie_dialog))
+
     # ---------------- game / private server
     def game_dialog():
         d = popup("Game / server", "460x240")

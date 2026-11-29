@@ -17,6 +17,7 @@ If something goes wrong, Settings > **Open log folder** has the log of the last 
 
 1. Close all Roblox windows.
 2. Open NovaHopRejoin.exe and click **+ Add account**. Log in to Roblox in the window that opens.
+   Or click **Add cookie** and paste the account's `.ROBLOSECURITY` cookie (only your own accounts: anyone with a cookie can use the account).
    Repeat for every account.
 3. Optional: **Game / server** to pick another game or paste a private server link (default: Bee Swarm Simulator).
 4. Click **START**. Accounts launch one by one.
