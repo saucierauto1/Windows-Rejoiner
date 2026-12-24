@@ -10,6 +10,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Work out the version number
+        shell: bash
+        run: echo "BUILD=$((GITHUB_RUN_NUMBER + 30))" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -19,8 +22,8 @@ jobs:
       - name: Save the version number and the exe's version info
         shell: bash
         run: |
-          echo "${{ github.run_number }}" > app/version.txt
-          N=${{ github.run_number }}
+          echo "${{ env.BUILD }}" > app/version.txt
+          N=${{ env.BUILD }}
           cat > version_info.txt <<EOF
           VSVersionInfo(
             ffi=FixedFileInfo(filevers=(1, 0, $N, 0), prodvers=(1, 0, $N, 0), mask=0x3f, flags=0x0, OS=0x40004,
@@ -51,8 +54,8 @@ jobs:
             dist/NovaHopRejoin-folder.zip
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: win-v1.0.${{ github.run_number }}
-          name: NovaHop Rejoin for Windows v1.0.${{ github.run_number }}
+          tag_name: win-v1.0.${{ env.BUILD }}
+          name: NovaHop Rejoin for Windows v1.0.${{ env.BUILD }}
           body: |
             **NovaHopRejoin.exe** - one file, just run it.
             **NovaHopRejoin-folder.zip** - same app as a folder. Antivirus flags this one far less often:
