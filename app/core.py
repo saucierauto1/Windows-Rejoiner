@@ -8,6 +8,7 @@ an error screen stays up, the heartbeat stops, or the window closes.
 
 import base64
 import calendar
+import glob
 import json
 import os
 import random
@@ -455,8 +456,22 @@ def allow_multi():
     global _mutex
     if not IS_WIN or _mutex:
         return True
-    _mutex = _k.CreateMutexW(None, True, "ROBLOX_singletonMutex")
-    return ctypes.get_last_error() != 183   # 183 = already existed
+    done = threading.Event()
+
+    def hold():       # Windows gives a mutex up when the thread that made it ends, so this one never ends
+        global _mutex
+        h = _k.CreateMutexW(None, True, "ROBLOX_singletonMutex")
+        if not h or ctypes.get_last_error() == 183:     # 183 = Roblox has it: let go, so a later try can work
+            if h:
+                _k.CloseHandle(h)
+            done.set()
+            return
+        _mutex = h
+        done.set()
+        threading.Event().wait()
+    threading.Thread(target=hold, daemon=True).start()
+    done.wait(5)
+    return bool(_mutex)
 
 
 def roblox_installed():
@@ -849,7 +864,9 @@ class RobloxLogs:
 
 
 # ------------------------------------------------------------------ Roblox windows (processes)
-def roblox_processes():
+def roblox_processes(hidden=(), tray=False):
+    """open Roblox windows, or with tray=True the Roblox that sits in the system tray without a window (it starts
+    with Windows and each time a Roblox window is closed with X). hidden = windows hidden with the hotkey"""
     out = []
     for p in psutil.process_iter(["pid", "name", "cmdline", "create_time"]):
         try:
@@ -857,16 +874,20 @@ def roblox_processes():
                 out.append((p.info["pid"], " ".join(p.info["cmdline"] or []), p.info["create_time"] or 0))
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
-    return out
+    in_tray = {p[0] for p in out if "--launch-to-tray" in p[1]}
+    if in_tray:      # a tray Roblox can turn into a real game window
+        in_tray -= {pid for h, pid in windows_of(in_tray)}
+        in_tray -= {pid for h, pid in windows_of(in_tray, visible=False) if h in hidden}
+    return [p for p in out if (p[0] in in_tray) == tray]
 
 
-def roblox_updating():
+def roblox_updating(after=30):
     """Roblox's installer/updater has been running for over 30 s (it downloads a new version before a window
     opens; a normal launch passes through the launcher in a few seconds)"""
     now = time.time()
     for p in psutil.process_iter(["name", "create_time"]):
         if (p.info["name"] or "").lower() in ("robloxplayerinstaller.exe", "robloxplayerlauncher.exe") \
-                and now - (p.info["create_time"] or now) > 30:
+                and now - (p.info["create_time"] or now) >= after:
             return True
     return False
 
@@ -1003,11 +1024,29 @@ def kill(pid):
         pass
 
 
+def newest_roblox():
+    """the newest installed RobloxPlayerBeta.exe, or None"""
+    found = []
+    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        if base:
+            found += glob.glob(os.path.join(glob.escape(base), "Roblox", "Versions", "*", "RobloxPlayerBeta.exe"))
+    return max(found, key=os.path.getmtime, default=None)
+
+
 def open_uri(uri):
-    if IS_WIN:
-        os.startfile(uri)
-    else:
+    if not IS_WIN:
         raise RobloxError("Launching Roblox only works on Windows")
+    exe = newest_roblox()
+    if roblox_installed():
+        try:
+            os.startfile(uri)
+            return
+        except OSError:      # the link points at a version that's gone (a Roblox update went wrong)
+            if not exe:
+                raise
+    if not exe:
+        raise FileNotFoundError(2, "no Roblox found")
+    os.startfile(exe, "open", uri)
 
 
 
@@ -1050,7 +1089,8 @@ class Watcher:
         self.update_since = 0.0
         self.logs = RobloxLogs()
         # hooks (swapped out in tests)
-        self.procs = roblox_processes
+        self.procs = lambda: roblox_processes(self.hidden)
+        self.tray = lambda: roblox_processes(self.hidden, tray=True)
         self.kill = kill
         self.open = open_uri
         self.now = time.time
@@ -1082,15 +1122,27 @@ class Watcher:
             self.alive = True
             self.gen += 1
             g = self.gen
-        self.multi_ok = allow_multi()
-        if not self.multi_ok:
-            self.log("Roblox was already open when watching started, so only one Roblox window can run. "
-                     "Close every Roblox window, then press Stop and Start.")
+        self._allow_multi()
         if not roblox_installed():
             self.log("Roblox doesn't look installed (no roblox-player link). Install it from roblox.com "
                      "(or set up Bloxstrap / Fishstrap), then press Start again.")
         for loop in (self._run, self._report_loop, self._ram_loop):
             threading.Thread(target=loop, args=(g,), daemon=True).start()
+
+    def _close_tray(self):
+        """the Roblox in the system tray blocks multi-window and swallows the next launch"""
+        tray = self.tray()
+        for p in tray:
+            self.kill(p[0])
+        if tray:
+            self.log("closed the hidden roblox in the system tray (it blocks launching)")
+
+    def _allow_multi(self):
+        self._close_tray()
+        was, self.multi_ok = self.multi_ok, allow_multi()
+        if was and not self.multi_ok:
+            self.log("Roblox was already open, so only one Roblox window can run. Close every Roblox window, "
+                     "then it works again from the next launch.")
 
     def _on(self, g):
         return self.alive and self.gen == g
@@ -1344,6 +1396,7 @@ class Watcher:
             self.log(f"{a['name']}: couldn't launch ({e})")
             self.last[uid] = self.now() - self.boot_wait() + 30   # try again in ~30 s
             return
+        self._allow_multi()
         procs = self.procs()
         pid = self.find_pid(a, procs)
         if pid:            # one account never gets two windows
@@ -1370,7 +1423,8 @@ class Watcher:
             self.open(uri)
         except OSError as e:
             self.status[uid] = "roblox isn't installed?"
-            self.log(f"{a['name']}: windows couldn't open roblox ({e}). Is Roblox installed?")
+            self.log(f"{a['name']}: windows couldn't open roblox ({e.strerror}). "
+                     "Install Roblox again from roblox.com")
             self.last[uid] = self.now() - self.boot_wait() + 30
             return
         with self.lock:
@@ -1521,6 +1575,10 @@ class Watcher:
                 if self.alive:
                     self.want_launch(a, "launch all")
                     continue
+                for _ in range(100):          # opening more windows during a Roblox update breaks the update
+                    if not self.is_updating(0):
+                        break
+                    time.sleep(3)
                 self.launch(a, "launch all")
                 if i < len(todo) - 1:
                     time.sleep(max(5, int(self.store.settings.get("launch_delay", 12))))
@@ -1573,6 +1631,7 @@ class Watcher:
     def tick(self):
         now = self.now()
         s = self.store.settings
+        self._close_tray()
         procs = self.procs()
         if not self.restored:
             self._restore(procs)
@@ -1789,7 +1848,7 @@ class Watcher:
                         self.status[uid] = "over the ram limit, retrying every 15 min"
 
         # launch one waiting account per slot, so Roblox isn't flooded (and none while Roblox updates)
-        if not upd and now >= self.next_launch:
+        if not upd and now >= self.next_launch and not (self.queue and self.is_updating(0)):
             with self.lock:
                 item = self.queue.pop(0) if self.queue else None
             if item:

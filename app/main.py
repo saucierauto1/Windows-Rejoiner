@@ -1077,7 +1077,7 @@ def app_mode(resume=False):
         game = "bee swarm" if s["place"] == core.BEE_SWARM else f"place {s['place']}"
         set_text("info", f"{game} | {'private server' if s.get('ps_raw') else 'public'} | {len(s['hb_dirs'])} hb folder(s)"
                          + (f" | mouse locked ({s.get('mouse_key')} to free)" if mlock.locked else "")
-                         + (" | ROBLOX WAS ALREADY OPEN: only 1 window works, close roblox + stop/start"
+                         + (" | ROBLOX WAS ALREADY OPEN: only 1 window works, close all roblox windows"
                             if on and not watcher.multi_ok else "")
                          + (" | roblox is updating..." if on and watcher.updating else "")
                          + (f" | {len(watcher.hidden)} window(s) hidden" if watcher.hidden else ""))
